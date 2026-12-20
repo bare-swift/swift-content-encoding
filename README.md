@@ -9,7 +9,7 @@ Part of the [bare-swift](https://github.com/bare-swift) ecosystem.
 Add to your `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/bare-swift/swift-content-encoding.git", from: "0.6.0")
+.package(url: "https://github.com/bare-swift/swift-content-encoding.git", from: "0.10.0")
 ```
 
 Then depend on the `ContentEncoding` product:
