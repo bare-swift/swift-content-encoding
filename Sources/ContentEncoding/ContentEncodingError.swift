@@ -29,4 +29,8 @@ public enum ContentEncodingError: Error, Equatable, Sendable {
     /// Decoder: ``ContentEncoding/Streaming/Decoder/finish()`` was called
     /// twice on the same decoder. Added in v0.7.
     case decoderFinished
+
+    /// A decoder given a `maxOutput` would have produced more than
+    /// `limit` bytes at some stage of the chain. Added in v0.12.
+    case outputLimitExceeded(limit: Int)
 }

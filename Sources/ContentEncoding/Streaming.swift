@@ -275,7 +275,7 @@ extension ContentEncoding.Streaming {
         /// implemented as a buffering passthrough so the cascade composes
         /// uniformly.
         private enum InnerCoding: Sendable {
-            case identity(Bytes)
+            case identity(Bytes, limit: Int?)
             case gzip(Gzip.Streaming.Decoder)
             /// "deflate" Content-Encoding is zlib-framed DEFLATE per RFC 7230 § 4.2.2.
             case deflate(Zlib.Streaming.Decoder)
@@ -283,9 +283,9 @@ extension ContentEncoding.Streaming {
 
             mutating func update(_ chunk: Bytes) {
                 switch self {
-                case .identity(var acc):
+                case .identity(var acc, let limit):
                     acc.append(contentsOf: chunk.storage)
-                    self = .identity(acc)
+                    self = .identity(acc, limit: limit)
                 case .gzip(var dec):
                     dec.update(chunk)
                     self = .gzip(dec)
@@ -298,10 +298,11 @@ extension ContentEncoding.Streaming {
                 }
             }
 
-            mutating func finish() throws(ContentEncodingError) -> Bytes {
+            mutating func finish(limit: Int?) throws(ContentEncodingError) -> Bytes {
                 switch self {
-                case .identity(let acc):
-                    self = .identity(Bytes())
+                case .identity(let acc, let limit):
+                    self = .identity(Bytes(), limit: limit)
+                    try ContentEncoding.checkIdentity(acc, limit: limit)
                     return acc
                 case .gzip(var dec):
                     do {
@@ -309,7 +310,7 @@ extension ContentEncoding.Streaming {
                         self = .gzip(dec)
                         return f
                     } catch {
-                        throw .decodingFailed("gzip: \(error)")
+                        throw ContentEncoding.mapGzip(error, limit: limit)
                     }
                 case .deflate(var dec):
                     do {
@@ -317,7 +318,7 @@ extension ContentEncoding.Streaming {
                         self = .deflate(dec)
                         return f
                     } catch {
-                        throw .decodingFailed("deflate: \(error)")
+                        throw ContentEncoding.mapZlib(error, limit: limit)
                     }
                 case .brotli(var dec):
                     do {
@@ -325,7 +326,7 @@ extension ContentEncoding.Streaming {
                         self = .brotli(dec)
                         return f
                     } catch {
-                        throw .decodingFailed("br: \(error)")
+                        throw ContentEncoding.mapBrotli(error, limit: limit)
                     }
                 }
             }
@@ -339,29 +340,50 @@ extension ContentEncoding.Streaming {
         /// first-applied coding (decoded last; produces final plaintext).
         private var pipeline: [InnerCoding]
         private var state: State
+        private let limit: Int?
 
         public init(
             contentEncoding header: String
         ) throws(ContentEncodingError) {
+            try self.init(contentEncoding: header, limit: nil)
+        }
+
+        /// A decoder that refuses to produce more than `maxOutput` bytes at
+        /// any stage of the chain. Exceeding it makes ``finish()`` throw
+        /// ``ContentEncodingError/outputLimitExceeded(limit:)``. Every
+        /// coding gets the same limit; each codec checks it while decoding.
+        /// A negative `maxOutput` is treated as `0`. Added in v0.12.
+        public init(
+            contentEncoding header: String,
+            maxOutput: Int
+        ) throws(ContentEncodingError) {
+            try self.init(contentEncoding: header, limit: Swift.max(0, maxOutput))
+        }
+
+        private init(
+            contentEncoding header: String,
+            limit: Int?
+        ) throws(ContentEncodingError) {
             self.header = header
+            self.limit = limit
 
             let codings = ContentEncoding.parseCodings(header)
             var stages: [InnerCoding] = []
             if codings.isEmpty {
-                stages.append(.identity(Bytes()))
+                stages.append(.identity(Bytes(), limit: limit))
             } else {
                 stages.reserveCapacity(codings.count)
                 // Build in REVERSE coding order so pipeline[0] is decoded first.
                 for coding in codings.reversed() {
                     switch coding {
                     case "identity":
-                        stages.append(.identity(Bytes()))
+                        stages.append(.identity(Bytes(), limit: limit))
                     case "gzip", "x-gzip":
-                        stages.append(.gzip(Gzip.Streaming.Decoder()))
+                        stages.append(.gzip(limit.map { Gzip.Streaming.Decoder(maxOutput: $0) } ?? Gzip.Streaming.Decoder()))
                     case "deflate", "x-deflate":
-                        stages.append(.deflate(Zlib.Streaming.Decoder()))
+                        stages.append(.deflate(limit.map { Zlib.Streaming.Decoder(maxOutput: $0) } ?? Zlib.Streaming.Decoder()))
                     case "br":
-                        stages.append(.brotli(Brotli.Streaming.Decoder()))
+                        stages.append(.brotli(limit.map { Brotli.Streaming.Decoder(maxOutput: $0) } ?? Brotli.Streaming.Decoder()))
                     default:
                         throw .unsupportedEncoding(coding)
                     }
@@ -398,7 +420,7 @@ extension ContentEncoding.Streaming {
                 if i > 0 {
                     pipeline[i].update(current)
                 }
-                current = try pipeline[i].finish()
+                current = try pipeline[i].finish(limit: limit)
             }
             return current
         }
