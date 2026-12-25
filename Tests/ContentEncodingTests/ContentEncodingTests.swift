@@ -383,12 +383,13 @@ struct ContentEncodingV01StabilityTests {
         #expect(back.storage == input.storage)
     }
 
-    @Test("ContentEncodingError cases (v0.4 adds encodingFailed)")
+    @Test("ContentEncodingError cases (v0.4 adds encodingFailed, v0.12 outputLimitExceeded)")
     func errorCasesPresent() {
         let e: ContentEncodingError = .unsupportedEncoding("test")
         switch e {
         case .unsupportedEncoding, .decodingFailed, .encodingFailed,
-             .multipleCodingsNotStreamable, .encoderFinished, .decoderFinished:
+             .multipleCodingsNotStreamable, .encoderFinished, .decoderFinished,
+             .outputLimitExceeded:
             #expect(Bool(true))
         }
     }

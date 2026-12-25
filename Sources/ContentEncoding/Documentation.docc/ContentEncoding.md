@@ -35,6 +35,13 @@ Per [RFC-0014](https://github.com/bare-swift/bare-swift/blob/main/rfcs/0014-phas
 
 - ``ContentEncoding/decode(_:contentEncoding:)``
 
+### Decode with an output limit (v0.12+)
+
+For bodies from a peer you don't trust, pass `maxOutput`. Every coding in the chain is decoded under the same limit, and the codecs check it while decoding, so a small body that would expand to gigabytes throws ``ContentEncodingError/outputLimitExceeded(limit:)`` instead of allocating.
+
+- ``ContentEncoding/decode(_:contentEncoding:maxOutput:)``
+- ``ContentEncoding/Streaming/Decoder/init(contentEncoding:maxOutput:)``
+
 ### Encode (v0.2+)
 
 - ``ContentEncoding/encode(_:contentEncoding:level:)``

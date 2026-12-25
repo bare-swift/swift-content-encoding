@@ -44,47 +44,107 @@ public enum ContentEncoding: Sendable {
         _ bytes: Bytes,
         contentEncoding header: String
     ) throws(ContentEncodingError) -> Bytes {
+        try decode(bytes, contentEncoding: header, limit: nil)
+    }
+
+    /// Decode `bytes` per the `Content-Encoding` header value, refusing
+    /// to produce more than `maxOutput` bytes at any stage.
+    ///
+    /// Use this for bodies from a peer you don't trust, such as an HTTP
+    /// response: a few kilobytes of gzip can expand to gigabytes. Every
+    /// coding in the chain is decoded with the same limit, and each
+    /// codec checks it while decoding, before the output is stored.
+    /// Exceeding it throws
+    /// ``ContentEncodingError/outputLimitExceeded(limit:)``.
+    ///
+    /// A negative `maxOutput` is treated as `0`.
+    public static func decode(
+        _ bytes: Bytes,
+        contentEncoding header: String,
+        maxOutput: Int
+    ) throws(ContentEncodingError) -> Bytes {
+        try decode(bytes, contentEncoding: header, limit: Swift.max(0, maxOutput))
+    }
+
+    private static func decode(
+        _ bytes: Bytes,
+        contentEncoding header: String,
+        limit: Int?
+    ) throws(ContentEncodingError) -> Bytes {
         let codings = parseCodings(header)
         if codings.isEmpty {
+            try checkIdentity(bytes, limit: limit)
             return bytes
         }
         // RFC 9110 § 8.4: codings are applied left-to-right at encode time;
         // decoding reverses the list.
         var current = bytes
         for coding in codings.reversed() {
-            current = try apply(coding: coding, to: current)
+            current = try apply(coding: coding, to: current, limit: limit)
         }
         return current
     }
 
+    static func checkIdentity(_ bytes: Bytes, limit: Int?) throws(ContentEncodingError) {
+        if let limit, bytes.count > limit {
+            throw .outputLimitExceeded(limit: limit)
+        }
+    }
+
     private static func apply(
         coding: String,
-        to bytes: Bytes
+        to bytes: Bytes,
+        limit: Int?
     ) throws(ContentEncodingError) -> Bytes {
         switch coding {
         case "identity":
+            try checkIdentity(bytes, limit: limit)
             return bytes
         case "gzip", "x-gzip":
             do {
+                if let limit { return try Gzip.decode(bytes, maxOutput: limit) }
                 return try Gzip.decode(bytes)
             } catch {
-                throw .decodingFailed("gzip: \(error)")
+                throw mapGzip(error, limit: limit)
             }
         case "deflate", "x-deflate":
             do {
+                if let limit { return try Zlib.decode(bytes, maxOutput: limit) }
                 return try Zlib.decode(bytes)
             } catch {
-                throw .decodingFailed("deflate: \(error)")
+                throw mapZlib(error, limit: limit)
             }
         case "br":
             do {
+                if let limit { return try Brotli.decode(bytes, maxOutput: limit) }
                 return try Brotli.decode(bytes)
             } catch {
-                throw .decodingFailed("br: \(error)")
+                throw mapBrotli(error, limit: limit)
             }
         default:
             throw .unsupportedEncoding(coding)
         }
+    }
+
+    static func mapGzip(_ error: GzipError, limit: Int?) -> ContentEncodingError {
+        if let limit, case .malformedDeflate(.outputTooLarge) = error {
+            return .outputLimitExceeded(limit: limit)
+        }
+        return .decodingFailed("gzip: \(error)")
+    }
+
+    static func mapZlib(_ error: ZlibError, limit: Int?) -> ContentEncodingError {
+        if let limit, case .malformedDeflate(.outputTooLarge) = error {
+            return .outputLimitExceeded(limit: limit)
+        }
+        return .decodingFailed("deflate: \(error)")
+    }
+
+    static func mapBrotli(_ error: BrotliError, limit: Int?) -> ContentEncodingError {
+        if let limit, case .outputTooLarge = error {
+            return .outputLimitExceeded(limit: limit)
+        }
+        return .decodingFailed("br: \(error)")
     }
 
     /// Parse an HTTP token-list header into lowercase codings, dropping

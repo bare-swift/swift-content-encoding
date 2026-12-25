@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `ContentEncoding.decode(_:contentEncoding:maxOutput:)` and `ContentEncoding.Streaming.Decoder(contentEncoding:maxOutput:)`: decode with a limit on the decompressed size (RFC-0056 D10, stability criterion S7). Every coding in the chain is decoded under the same limit, through the new limits in swift-gzip 0.8, swift-zlib 0.8 and swift-brotli 1.1, which check it while decoding. Exceeding it throws the new `ContentEncodingError.outputLimitExceeded(limit:)`. `decode(_:contentEncoding:)` and `Streaming.Decoder(contentEncoding:)` keep their behaviour.
+
+### Changed
+
+- `ContentEncodingError` gains the case `outputLimitExceeded(limit:)`. Code that switches over the enum exhaustively needs a new branch.
+- Dependency floors: swift-gzip 0.8.0, swift-zlib 0.8.0, swift-brotli 1.1.0.
+
 ## [0.11.0] — 2026-12-21
 
 ### Changed

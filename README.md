@@ -31,6 +31,17 @@ let header = "gzip"                   // from response Content-Encoding
 let plain = try ContentEncoding.decode(body, contentEncoding: header)
 ```
 
+### Decode with an output limit (v0.12+)
+
+A few kilobytes of gzip or brotli can expand to gigabytes. For a body from a peer you don't trust, set a limit; each coding in the chain is decoded under it and the codecs stop as soon as it is passed:
+
+```swift
+let plain = try ContentEncoding.decode(body, contentEncoding: header, maxOutput: 10 * 1024 * 1024)
+// Throws ContentEncodingError.outputLimitExceeded(limit:) past 10 MiB.
+
+var decoder = try ContentEncoding.Streaming.Decoder(contentEncoding: header, maxOutput: 10 * 1024 * 1024)
+```
+
 ### Encode (v0.2+)
 
 ```swift
